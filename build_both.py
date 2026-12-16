@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WEATHER_DIR = os.path.join(HERE, 'apps', 'weather')
 OUT_DIR = HERE  # Output directly in repo root
 
-VERSION = '1.5.6.4'
+VERSION = '1.6.0'
 
 COMMON = {
     "author": "Valblasp",
@@ -31,7 +31,9 @@ COMMON = {
 }
 
 DESCRIPTION_BASE = (
-    "Liquid Glass weather forecast for Xteink X4 Pro (Open-Meteo). "
+    "Liquid Glass weather forecast for Xteink X4 Pro on XTOS Licorice API 2.x. "
+    "Recent cities, QR location, live clock/battery, configurable lock refresh, "
+    "real pressure/moon phase and in-app self-update. "
     "Enhanced fork of touch-licorice-apps by Omer Faruk Inel."
 )
 

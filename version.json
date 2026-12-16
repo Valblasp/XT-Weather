@@ -1,8 +1,8 @@
 {
-  "version": "1.5.6.4",
-  "notes": "v1.5.6.4: more breathing room between the left and right Details rows, using the space beside the centered Menu button; status line moved to the center.",
-  "download_url": "https://raw.githubusercontent.com/Valblasp/XT-Weather/v1.5.6.4/xtweather.xtapp",
+  "version": "1.6.0",
+  "notes": "SDK 2.x features: recent cities, QR location, live clock/battery header, configurable lock-screen refresh, real pressure and moon phase, clearer network errors, and one-tap self-update apply. Built on the compact centered-menu layout.",
+  "download_url": "https://raw.githubusercontent.com/Valblasp/XT-Weather/main/xtweather.xtapp",
   "filename": "xtweather.xtapp",
-  "download_url_land": "https://raw.githubusercontent.com/Valblasp/XT-Weather/v1.5.6.4/xtweatherland.xtapp",
+  "download_url_land": "https://raw.githubusercontent.com/Valblasp/XT-Weather/main/xtweatherland.xtapp",
   "filename_land": "xtweatherland.xtapp"
 }

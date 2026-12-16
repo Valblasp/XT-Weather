@@ -7,18 +7,21 @@
 
 local X = require('wx')
 local STALE_S = 60 * 60
-local UA = 'XT Weather/1.5.6.4 (https://github.com/Valblasp/XT-Weather)'
+local UA = 'XT Weather/1.6.0 (https://github.com/Valblasp/XT-Weather)'
 
-local APP_VERSION = '1.5.6.4'
+local APP_VERSION = '1.6.0'
 local UPDATE_URL = 'https://api.github.com/repos/Valblasp/XT-Weather/contents/version.json?ref=main'
 local update_info = nil
 
 -- Default city: Barcelona, Catalunya. Used until the user saves another place.
-local cfg = { name = 'Barcelona, Catalunya', lat = 41.3874, lon = 2.1686, unit = 'C', lock = false }
+local cfg = { name = 'Barcelona, Catalunya', lat = 41.3874, lon = 2.1686, unit = 'C', lock = false, every = 60, recent = {} }
 local fc = nil                  -- parsed forecast cache (X.parse_cache)
-local screen = 'main'           -- main | places
+local screen = 'main'           -- main | places | recent | qr
 local places = {}
 local status, busy_label, ERR = nil, nil, nil
+local qr_img, qr_label = nil, nil
+local last_header, tick_acc = '', 0
+local try_quit   -- forward-declared; used by the update dialog
 
 local function layout(gg)
   local w, h = kit.W or 480, kit.H or 800
@@ -51,11 +54,63 @@ local function hhmm(epoch)
   return string.format('%02d:%02d', wall // 3600, (wall % 3600) // 60)
 end
 
+local function clock_hhmm()
+  local ok, t = pcall(function() return ctx.clock:now() end)
+  if not ok or type(t) ~= 'table' then return '' end
+  local h, m = tonumber(t.hour), tonumber(t.minute)
+  if not h or not m then return '' end
+  return string.format('%02d:%02d', h, m)
+end
+
+local function battery_pct()
+  local ok, b = pcall(function() return ctx.device:battery() end)
+  if ok and type(b) == 'table' and tonumber(b.percent) then return math.floor(tonumber(b.percent)) end
+  return nil
+end
+
 ------------------------------------------------------------------ storage
+
+local function toast(msg)
+  if not pcall(function() ctx.dialog:toast(tostring(msg)) end) then status = tostring(msg) end
+end
+
+local function encode_places(list)
+  local out = {}
+  for i, p in ipairs(list or {}) do
+    if p and p.name and p.lat and p.lon then
+      out[#out + 1] = table.concat({ tostring(p.name), tostring(p.lat), tostring(p.lon), tostring(p.where or '') }, '|')
+    end
+    if #out >= 8 then break end
+  end
+  return table.concat(out, ';;')
+end
+
+local function decode_places(s)
+  local out = {}
+  for part in tostring(s or ''):gmatch('([^;]+)') do
+    local name, lat, lon, where = part:match('^(.-)|(.-)|(.-)|(.*)$')
+    local la, lo = tonumber(lat), tonumber(lon)
+    if name and name ~= '' and la and lo then out[#out + 1] = { name = name, lat = la, lon = lo, where = where or '' } end
+  end
+  return out
+end
 
 local function save_cfg()
   kit.write('settings.txt', 'name=' .. (cfg.name or '') .. '\nlat=' .. (cfg.lat or '') .. '\nlon=' .. (cfg.lon or '') ..
-    '\nunit=' .. cfg.unit .. '\nlock=' .. tostring(cfg.lock == true))
+    '\nunit=' .. cfg.unit .. '\nlock=' .. tostring(cfg.lock == true) .. '\nevery=' .. tostring(cfg.every or 60) ..
+    '\nrecent=' .. encode_places(cfg.recent))
+end
+
+local function push_recent(p)
+  if not p or not p.name or not p.lat or not p.lon then return end
+  local out = { { name = p.name, lat = p.lat, lon = p.lon, where = p.where or '' } }
+  for _, it in ipairs(cfg.recent or {}) do
+    if not (it.name == p.name and tonumber(it.lat) == tonumber(p.lat) and tonumber(it.lon) == tonumber(p.lon)) then
+      out[#out + 1] = it
+    end
+    if #out >= 6 then break end
+  end
+  cfg.recent = out
 end
 
 local function load_cfg()
@@ -66,12 +121,25 @@ local function load_cfg()
   if lat and lon then cfg.lat, cfg.lon = lat, lon end
   cfg.unit = t.unit == 'F' and 'F' or 'C'
   cfg.lock = (t.lock == 'true')
+  cfg.every = tonumber(t.every) or 60
+  cfg.recent = decode_places(t.recent)
   fc = X.parse_cache(kit.read('forecast.txt'))
 end
 
 ------------------------------------------------------------------ network
 
 local function keep_wifi() pcall(function() ctx.net:keep_wifi(5 * 60 * 1000) end) end
+
+local function friendly_net_error(e)
+  local low = tostring(e or ''):lower()
+  if low:find('offline', 1, true) or low:find('wifi', 1, true) or low:find('network', 1, true) then
+    return 'Wi-Fi is off or unavailable'
+  end
+  if low:find('timeout', 1, true) or low:find('timed out', 1, true) then return 'Connection timed out' end
+  if low:find('dns', 1, true) or low:find('resolve', 1, true) then return 'Could not reach server' end
+  if low:find('refused', 1, true) then return 'Connection refused' end
+  return kit.short(tostring(e or 'unknown error'), 40)
+end
 
 local pending = nil
 local function resolve_url(base, loc)
@@ -134,7 +202,7 @@ local download_update  -- defined below; used by the update prompt
 local function check_update(announce)
   get(UPDATE_URL, 'Checking update...', function(d, err, raw)
     if not d or type(d) ~= 'table' then
-      if announce then status = 'Update check failed: ' .. tostring(err or 'no answer') end
+      if announce then status = 'Update check failed: ' .. friendly_net_error(err or 'no answer') end
       return
     end
     local remote_ver = tostring(d.version or '')
@@ -149,11 +217,11 @@ local function check_update(announce)
         filename = file_name,
         notes = tostring(d.notes or '')
       }
-      status = 'New update v' .. remote_ver .. '! Tap Update'
+      status = 'New update v' .. remote_ver .. '! Tap Download'
       if not known then
         kit.show({
           title = 'Update v' .. remote_ver .. ' available',
-          lines = { 'Download it now? The file is saved to App Files.', 'It is not installed automatically.' },
+          lines = { 'Download and apply v' .. remote_ver .. ' automatically?', 'Reopen XT Weather when it finishes.' },
           cancel = function() kit.close() end,
           rows = {
             { { 'Download', function() kit.close(); download_update() end, true } },
@@ -171,13 +239,23 @@ end
 local function refresh_forecast()
   if not cfg.lat then status = 'Choose a place first.'; return end
   get(X.forecast_url(cfg.lat, cfg.lon, cfg.unit), 'Getting the forecast...', function(d, err)
-    if not d then status = 'Forecast failed: ' .. tostring(err); return end
+    if not d then status = 'Forecast failed: ' .. friendly_net_error(err); return end
     local text = X.cache_text(d, cfg.name, cfg.unit, now_sec())
     kit.write('forecast.txt', text)
     fc = X.parse_cache(text)
     status = nil
+    toast('Forecast updated')
     check_update()   -- after a fresh forecast, also look for a new app version
   end)
+end
+
+local function choose_place(p)
+  if not p then return end
+  cfg.name, cfg.lat, cfg.lon = p.name, p.lat, p.lon
+  push_recent(p)
+  save_cfg()
+  screen = 'main'
+  refresh_forecast()
 end
 
 download_update = function()
@@ -191,7 +269,7 @@ download_update = function()
 
   get(target_url, 'Downloading update...', function(d, err, raw_body)
     if not raw_body or #raw_body < 1000 then
-      status = 'Download failed: ' .. tostring(err or 'empty')
+      status = 'Download failed: ' .. friendly_net_error(err or 'empty')
       return
     end
     local okw = pcall(function()
@@ -204,49 +282,55 @@ download_update = function()
     if okw then
       busy_label = nil
       status = nil
-      -- Best-effort: write app.xtapp to the app folder so a restart may apply it
+      -- Best-effort self-apply: place the package and code in both app folders.
+      local dir = ((L and L.is_land) and '/sdcard/XTApps/xtweatherland/' or '/sdcard/XTApps/xtweather/')
       pcall(function()
         if ctx.files and ctx.files.write then
+          ctx.files:write(dir .. 'app.xtapp', raw_body)
           ctx.files:write('/sdcard/XTApps/xtweather/app.xtapp', raw_body)
+          ctx.files:write('/sdcard/XTApps/xtweatherland/app.xtapp', raw_body)
         end
       end)
-      -- Fetch index.lua and write it too (best-effort auto-update of code)
       status = 'Applying update...'
       kit.refresh()
-      get('https://raw.githubusercontent.com/Valblasp/XT-Weather/v1.5.6.4/apps/weather/index.lua', 'Applying update...', function(d2, err2, idx_body)
+      get('https://raw.githubusercontent.com/Valblasp/XT-Weather/main/apps/weather/index.lua', 'Applying update...', function(d2, err2, idx_body)
         local auto_ok = false
         if idx_body and #idx_body > 1000 then
-          local okw2 = pcall(function()
+          auto_ok = pcall(function()
             if ctx.files and ctx.files.write then
+              ctx.files:write(dir .. 'index.lua', idx_body)
               ctx.files:write('/sdcard/XTApps/xtweather/index.lua', idx_body)
+              ctx.files:write('/sdcard/XTApps/xtweatherland/index.lua', idx_body)
             end
-          end)
-          auto_ok = okw2
+          end) and true or false
         end
         busy_label = nil
         status = nil
         update_info = nil
         if auto_ok then
           kit.show({
-            title = 'Update applied',
+            title = 'Update ready (v' .. new_ver .. ')',
             lines = {
-              'v' .. new_ver .. ' written to the app folder.',
-              'Restart the app to use the new version.',
+              'Downloaded and applied to the app folder.',
+              'Close and reopen XT Weather to finish.',
               '',
-              'If nothing changed, install manually:',
-              'All Files -> ' .. fname .. ' -> Install.'
+              'If it does not change: All Files -> ' .. fname .. ' -> Install.'
             },
             cancel = function() kit.close() end,
-            rows = { { { 'OK', function() kit.close() end, true } } }
+            rows = {
+              { { 'Close app now', function() kit.close(); try_quit() end, true } },
+              { { 'Later', function() kit.close() end, true } }
+            }
           })
         else
           kit.show({
             title = 'Update downloaded',
-            lines = { fname .. ' saved to App Files.', 'Delete /sdcard/XTApps/xtweather/ then install:', 'All Files -> ' .. fname .. ' -> Install.' },
+            lines = { fname .. ' saved to App Files.', 'Open All Files -> ' .. fname .. ' -> Install.', 'Then reopen XT Weather.' },
             cancel = function() kit.close() end,
             rows = { { { 'OK', function() kit.close() end, true } } }
           })
         end
+        kit.refresh()
       end)
     else
       status = 'Could not save file.'
@@ -258,7 +342,7 @@ local function find_place(q)
   get('https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=' ..
       q:gsub('[^A-Za-z0-9%-%._~]', function(c) return string.format('%%%02X', c:byte()) end),
       'Looking for ' .. kit.short(q, 20) .. '...', function(d, err)
-    if not d then status = 'Search failed: ' .. tostring(err); return end
+    if not d then status = 'Search failed: ' .. friendly_net_error(err); return end
     places = {}
     for _k, p in ipairs(d.results or {}) do
       local where = {}
@@ -272,10 +356,27 @@ local function find_place(q)
 end
 
 local function ask_place()
-  ctx.input:text({ title = 'Place (city or town)', text = '' }, function(c, s)
-    if s and s:match('%S') then find_place(s) end
+  local function on_input(c, s)
+    local value = s
+    if type(value) ~= 'string' and type(c) == 'string' then value = c end
+    if type(value) == 'string' and value:match('%S') then find_place(value) end
     kit.refresh()
-  end)
+  end
+  local opts = { title = 'Place (city or town)', text = '', max_bytes = 128 }
+  local ok = false
+  -- Prefer the docked editor on API 2.x; fall back to the classic text dialog.
+  if ctx.input and ctx.input.edit then ok = pcall(function() ctx.input:edit(opts, on_input) end) end
+  if not ok then ok = pcall(function() ctx.input:text(opts, on_input) end) end
+  if not ok then status = 'Could not open keyboard' end
+end
+
+local function open_recent()
+  if not cfg.recent or #cfg.recent == 0 then
+    toast('No recent cities yet')
+    status = 'No recent cities yet'
+    return
+  end
+  screen = 'recent'
 end
 
 local function is_lock()
@@ -287,78 +388,102 @@ local function is_lock()
   return cfg.lock == true
 end
 
-local function toggle_lock()
+local function set_lock_enabled(on)
   local L = ctx.lockscreen
   if not L and not (ctx.system and ctx.system.set_as_lockscreen_app) then
     kit.show({
       title = 'Lock Screen Not Available',
-      lines = {
-        'This device firmware did not expose',
-        'the XTOS Licorice lockscreen interface.'
-      },
+      lines = { 'This device firmware did not expose', 'the XTOS Licorice lockscreen interface.' },
       cancel = function() kit.close() end,
       rows = { { { 'OK', function() kit.close() end, true } } }
     })
     return
   end
-
-  if is_lock() then
-    if L and L.clear_default then
-      pcall(function() L:clear_default() end)
-    end
-    cfg.lock = false
-    save_cfg()
-    status = 'Lock screen: turned off.'
-    kit.show({
-      title = 'Lock Screen Disabled',
-      lines = {
-        'XT Weather will no longer appear when sleeping.'
-      },
-      cancel = function() kit.close() end,
-      rows = { { { 'OK', function() kit.close() end, true } } }
-    })
-  else
-    if L and L.set_default then
-      pcall(function() L:set_default() end)
-    elseif ctx.system and ctx.system.set_as_lockscreen_app then
-      pcall(function() ctx.system:set_as_lockscreen_app() end)
-    end
+  if on then
+    if L and L.set_default then pcall(function() L:set_default() end)
+    elseif ctx.system and ctx.system.set_as_lockscreen_app then pcall(function() ctx.system:set_as_lockscreen_app() end) end
     cfg.lock = true
     save_cfg()
     status = 'Lock screen: active!'
-    kit.show({
-      title = 'Lock Screen Activated',
-      lines = {
-        'XT Weather set as lock screen / wallpaper.',
-        '',
-        'IMPORTANT REQUIREMENT:',
-        'In device Settings > Display > Off wallpaper,',
-        'make sure it is set to "Default".',
-        '(If set to "Custom", device shows a picture)'
-      },
-      cancel = function() kit.close() end,
-      rows = { { { 'OK', function() kit.close() end, true } } }
-    })
+    toast('Lock screen enabled')
+  else
+    if L and L.clear_default then pcall(function() L:clear_default() end) end
+    cfg.lock = false
+    save_cfg()
+    status = 'Lock screen: off.'
+    toast('Lock screen disabled')
   end
 end
 
+local function every_text(m)
+  m = tonumber(m) or 60
+  if m <= 0 then return 'Never' end
+  if m < 60 then return m .. ' min' end
+  if m == 60 then return '1 hour' end
+  return (m // 60) .. ' hours'
+end
+
+local function lock_menu()
+  local rows = {
+    { { 'Every 15 min', function() kit.close(); cfg.every = 15; set_lock_enabled(true); status = 'Lock refresh: 15 min' end, true },
+      { 'Every 30 min', function() kit.close(); cfg.every = 30; set_lock_enabled(true); status = 'Lock refresh: 30 min' end, true } },
+    { { 'Every hour', function() kit.close(); cfg.every = 60; set_lock_enabled(true); status = 'Lock refresh: 1 hour' end, true },
+      { 'Every 3 hours', function() kit.close(); cfg.every = 180; set_lock_enabled(true); status = 'Lock refresh: 3 hours' end, true } },
+    { { 'Every 6 hours', function() kit.close(); cfg.every = 360; set_lock_enabled(true); status = 'Lock refresh: 6 hours' end, true },
+      { 'Never (manual)', function() kit.close(); cfg.every = 0; set_lock_enabled(true); status = 'Lock refresh: never' end, true } }
+  }
+  if is_lock() then
+    rows[#rows + 1] = { { 'Disable lock screen', function() kit.close(); set_lock_enabled(false) end, true } }
+  end
+  rows[#rows + 1] = { { 'Close', function() kit.close() end, true } }
+  kit.show({
+    title = 'Lock Screen',
+    lines = {
+      'Show the forecast on the lock screen.',
+      'Refresh interval: ' .. every_text(cfg.every),
+      'Device Off wallpaper must be Default.'
+    },
+    cancel = function() kit.close() end,
+    rows = rows
+  })
+end
+
+local function toggle_lock() lock_menu() end
+
+local function show_qr()
+  if not cfg.lat or not cfg.lon then
+    toast('Choose a city first'); status = 'Choose a city first'; return
+  end
+  local url = 'https://open-meteo.com/en/docs?latitude=' .. tostring(cfg.lat) .. '&longitude=' .. tostring(cfg.lon)
+  local label = (cfg.name or 'Location') .. '  (' .. tostring(cfg.lat) .. ', ' .. tostring(cfg.lon) .. ')'
+  local ok, img = pcall(function() return ctx.qr:encode(url) end)
+  if not ok or not img then
+    status = 'QR unavailable on this firmware'; toast('QR unavailable'); return
+  end
+  qr_img, qr_label, screen = img, label, 'qr'
+end
+
 local function open_menu()
-  local unit_label = cfg.unit == 'C' and 'Switch to °F' or 'Switch to °C'
+  local unit_label = cfg.unit == 'C' and 'Switch to ?F' or 'Switch to ?C'
   local lock_on = is_lock()
-  local lock_label = lock_on and 'Lock screen: ON (Disable)' or 'Set as Lock Screen'
+  local lock_label = lock_on and ('Lock: ON (' .. every_text(cfg.every) .. ')') or 'Set as Lock Screen'
   local rows = {
     {
       { 'Refresh forecast', function() kit.close(); refresh_forecast() end, true },
       { 'City', function() kit.close(); ask_place() end, true }
     },
     {
+      { 'Recent', function() kit.close(); open_recent() end, true },
+      { 'QR Location', function() kit.close(); show_qr() end, true }
+    },
+    {
       { unit_label, function()
           kit.close()
           cfg.unit = cfg.unit == 'C' and 'F' or 'C'
           save_cfg()
-          refresh_forecast()
+          if cfg.lat then refresh_forecast() else kit.refresh() end
         end, true },
-      { lock_label, function() kit.close(); toggle_lock() end, true }
+      { lock_label, function() kit.close(); lock_menu() end, true }
     },
     {
       { 'Check updates', function() kit.close(); check_update(true) end, true },
@@ -372,8 +497,8 @@ local function open_menu()
     title = 'XT Weather Menu',
     lines = {
       'City: ' .. (cfg.name or 'not set'),
-      'Lock screen: ' .. (lock_on and 'Active (hourly refresh)' or 'Off'),
-      'Version ' .. APP_VERSION
+      'Battery: ' .. ((battery_pct() and (battery_pct() .. '%')) or 'n/a') .. '   Time: ' .. (clock_hhmm() ~= '' and clock_hhmm() or '--:--'),
+      'Lock: ' .. (lock_on and ('ON, ' .. every_text(cfg.every)) or 'OFF') .. '   v' .. APP_VERSION
     },
     cancel = function() kit.close() end,
     rows = rows
@@ -401,7 +526,11 @@ local function draw_main_portrait(gg)
   local W = L.w
   -- Header (0..44)
   local place_str = kit.short(fc.place, 18)
-  local upd_str = 'updated ' .. hhmm(fc.updated) .. (now_sec() - (fc.updated or 0) > STALE_S and ' (old)' or '')
+  local meta = {}
+  local clk = clock_hhmm(); if clk ~= '' then meta[#meta + 1] = clk end
+  local bp = battery_pct(); if bp then meta[#meta + 1] = bp .. '%' end
+  meta[#meta + 1] = 'upd ' .. hhmm(fc.updated) .. (now_sec() - (fc.updated or 0) > STALE_S and ' old' or '')
+  local upd_str = table.concat(meta, ' ')
   gg:text(16, 8, place_str, { font = kit.font('large') })
   gg:text(17, 8, place_str, { font = kit.font('large') })
   gg:text(W - kit.width(kit.font('small'), upd_str) - 16, 16, upd_str, { font = kit.font('small') })
@@ -466,15 +595,16 @@ local function draw_main_portrait(gg)
   gg:text(lx, ly + 112, 'Sunrise', { font = kit.font('small') })
   gg:text(lx, ly + 134, sr ~= '' and sr or '-', { font = kit.font('medium') })
   -- drawn crescent moon (device font has no moon codepoint)
+  local moon_name = X.moon_phase(d1.date or '')
   X.moon(gg, math.floor(W / 2), ly + 50, 26)
-  gg:text(math.floor((W - kit.width(kit.font('small'), 'New Moon')) / 2), ly + 82, 'New Moon', { font = kit.font('small') })
+  gg:text(math.floor((W - kit.width(kit.font('small'), moon_name)) / 2), ly + 82, moon_name, { font = kit.font('small') })
   local rx = W - 24
   local function rlabel(txt, y) gg:text(rx - kit.width(kit.font('small'), txt), y, txt, { font = kit.font('small') }) end
   local function rvalue(txt, y) gg:text(rx - kit.width(kit.font('medium'), txt), y, txt, { font = kit.font('medium') }) end
   rlabel('Wind', ly)
   rvalue((fc.now_wind or '-') .. ' km/h', ly + 22)
   rlabel('Pressure', ly + 56)
-  rvalue('1013 hPa', ly + 78)
+  rvalue(fc.now_pressure and (tostring(fc.now_pressure) .. ' hPa') or 'n/a', ly + 78)
   rlabel('Sunset', ly + 112)
   rvalue(ss ~= '' and ss or '-', ly + 134)
 end
@@ -483,7 +613,11 @@ local function draw_main_landscape(gg)
   local W = L.w
   -- Clean header
   local place_str = kit.short(fc.place, 26)
-  local upd_str = 'updated ' .. hhmm(fc.updated) .. (now_sec() - (fc.updated or 0) > STALE_S and ' (old)' or '')
+  local meta = {}
+  local clk = clock_hhmm(); if clk ~= '' then meta[#meta + 1] = clk end
+  local bp = battery_pct(); if bp then meta[#meta + 1] = bp .. '%' end
+  meta[#meta + 1] = 'upd ' .. hhmm(fc.updated) .. (now_sec() - (fc.updated or 0) > STALE_S and ' old' or '')
+  local upd_str = table.concat(meta, ' ')
   gg:text(16, 10, place_str, { font = kit.font('large') })
   gg:text(17, 10, place_str, { font = kit.font('large') })
   gg:text(W - kit.width(kit.font('small'), upd_str) - 16, 18, upd_str, { font = kit.font('small') })
@@ -538,18 +672,21 @@ local function draw_main_landscape(gg)
   local line1 = 'UV ' .. (fc.now_uv and tostring(fc.now_uv) or '-') ..
                 '     Humidity ' .. (fc.now_hum or '-') .. '%' ..
                 '     Sunrise ' .. (sr ~= '' and sr or '-')
+  local pressure = fc.now_pressure and (tostring(fc.now_pressure) .. ' hPa') or 'n/a'
+  local moon_name = X.moon_phase(d1.date or '')
   local line2 = 'Wind ' .. (fc.now_wind or '-') .. ' km/h' ..
-                '     Pressure 1013 hPa' ..
+                '     Pressure ' .. pressure ..
                 '     Sunset ' .. (ss ~= '' and ss or '-')
   gg:text(16, 348, line1, { font = kit.font('small') })
   gg:text(16, 370, line2, { font = kit.font('small') })
-  X.moon(gg, W - 36, 359, 14)
+  X.moon(gg, W - 36, 356, 14)
+  gg:text(W - 72 - kit.width(kit.font('small'), moon_name), 372, moon_name, { font = kit.font('small') })
 end
 
 local function draw_main(gg)
   if not fc then
     gg:text(16, 16, 'XT Weather', { font = kit.font('large') })
-    gg:text(16, L.is_land and 80 or 140, cfg.lat and 'Tap Refresh for the forecast.' or 'Tap Place to choose where.', { font = kit.font('medium') })
+    gg:text(16, L.is_land and 80 or 140, cfg.lat and 'Tap Menu > Refresh for the forecast.' or 'Tap Menu > City to choose where.', { font = kit.font('medium') })
     return
   end
   if L.is_land then
@@ -589,8 +726,66 @@ local function draw_places(gg)
   end
 end
 
+
+local function draw_recent(gg)
+  local W = L.w
+  gg:text(16, 16, 'Recent cities', { font = kit.font('large') })
+  gg:text(16, 52, 'Tap a city to load it instantly.', { font = kit.font('small') })
+  local items = cfg.recent or {}
+  if not L.is_land then
+    gg:line(0, 84, W, 84)
+    if #items == 0 then
+      gg:text(20, 120, 'No recent cities yet.', { font = kit.font('medium') })
+      return
+    end
+    for k, place in ipairs(items) do
+      if k > 8 then break end
+      local y = 96 + (k - 1) * 76
+      gg:text(20, y + 6, kit.short(place.name, 30), { font = kit.font('medium') })
+      gg:text(20, y + 38, kit.short(place.where or '', 46), { font = kit.font('small') })
+      gg:line(16, y + 70, W - 16, y + 70)
+    end
+  else
+    gg:line(0, 46, W, 46)
+    gg:line(395, 46, 395, L.bar_y - 8)
+    if #items == 0 then
+      gg:text(20, 110, 'No recent cities yet.', { font = kit.font('medium') })
+      return
+    end
+    for k, place in ipairs(items) do
+      if k > 8 then break end
+      local col = (k <= 4) and 0 or 1
+      local row = (k <= 4) and (k - 1) or (k - 5)
+      local bx = (col == 0) and 20 or 415
+      local y = 52 + row * 76
+      gg:text(bx, y + 6, kit.short(place.name, 26), { font = kit.font('medium') })
+      gg:text(bx, y + 38, kit.short(place.where or '', 38), { font = kit.font('small') })
+      gg:line((col == 0) and 16 or 410, y + 70, (col == 0) and 380 or (W - 16), y + 70)
+    end
+  end
+end
+
+local function draw_qr(gg)
+  local W = L.w
+  gg:text(16, 16, 'Location QR', { font = kit.font('large') })
+  gg:text(16, 52, kit.short(qr_label or (cfg.name or 'Location'), 44), { font = kit.font('small') })
+  gg:line(0, 84, W, 84)
+  if qr_img then
+    local size = L.is_land and 260 or 320
+    local x = math.floor((W - size) / 2)
+    local y = L.is_land and 96 or 180
+    pcall(function() gg:image(qr_img, x, y, { w = size, h = size }) end)
+    local hint = 'Scan to open forecast coordinates'
+    gg:text(math.floor((W - kit.width(kit.font('small'), hint)) / 2), y + size + 16, hint, { font = kit.font('small') })
+  else
+    gg:text(20, 140, 'QR not available.', { font = kit.font('medium') })
+  end
+end
+
 local function buttons()
   if screen == 'places' then return { 'Back', 'Search again' } end
+  if screen == 'recent' then return { 'Back', 'Search city' } end
+  if screen == 'qr' then return { 'Back', 'Menu' } end
   -- One compact centered button; Refresh and update download live in the menu.
   return { 'Menu' }
 end
@@ -611,7 +806,10 @@ function on_draw(c, gg)
     L = layout(gg)
     gg:clear(0)
     if kit.modal() then kit.draw_modal(gg); return end
-    if screen == 'places' then draw_places(gg) else draw_main(gg) end
+    if screen == 'places' then draw_places(gg)
+    elseif screen == 'recent' then draw_recent(gg)
+    elseif screen == 'qr' then draw_qr(gg)
+    else draw_main(gg) end
     local line = busy_label or status or ERR
     if line then
       local s = kit.short(tostring(line), L.is_land and 80 or 26)
@@ -643,7 +841,7 @@ local function tap(x, y)
       if b == 'Update' then download_update()
       elseif b == 'Refresh' then refresh_forecast()
       elseif b == 'Menu' then open_menu()
-      elseif b == 'Place' or b == 'Search again' then ask_place()
+      elseif b == 'Search again' or b == 'Search city' then ask_place()
       elseif b == 'Back' then screen = 'main'
       else
         cfg.unit = cfg.unit == 'C' and 'F' or 'C'
@@ -664,16 +862,26 @@ local function tap(x, y)
         p = places[idx]
       end
     end
-    if p then
-      cfg.name, cfg.lat, cfg.lon = p.name, p.lat, p.lon
-      save_cfg()
-      screen = 'main'
-      refresh_forecast()
+    if p then choose_place(p) end
+    return
+  end
+  if screen == 'recent' then
+    if y >= 96 then
+      local items = cfg.recent or {}
+      local p = nil
+      if not L.is_land then
+        p = items[(y - 96) // 76 + 1]
+      elseif y < L.bar_y - 8 then
+        local row = (y - 96) // 76
+        if row >= 0 and row < 4 then p = items[(x < 395) and (row + 1) or (row + 5)] end
+      end
+      if p then choose_place(p) end
     end
+    return
   end
 end
 
-local function try_quit()
+try_quit = function()
   pcall(function()
     if ctx.quit then ctx:quit()
     elseif ctx.system and ctx.system.quit then ctx.system:quit()
@@ -693,7 +901,7 @@ function on_input(c, ev)
         return false
       elseif kit.modal() then
         if ev.key == 'back' and kit.modal().cancel then kit.modal().cancel() end
-      elseif ev.key == 'back' and screen == 'places' then screen = 'main'
+      elseif ev.key == 'back' and (screen == 'places' or screen == 'recent' or screen == 'qr') then screen = 'main'
       elseif ev.key == 'back' then
         try_quit()
         return false
@@ -705,9 +913,25 @@ function on_input(c, ev)
   return true
 end
 
+local function maybe_tick()
+  if kit.modal() or screen ~= 'main' then return end
+  local t = now_sec()
+  if t == 0 then return end
+  if tick_acc ~= 0 and t - tick_acc < 60 then return end
+  tick_acc = t
+  local meta = (clock_hhmm() or '') .. '|' .. tostring(battery_pct() or '') .. '|' .. tostring(fc and fc.updated or '')
+  if meta ~= last_header then
+    last_header = meta
+    kit.refresh()
+  end
+end
+
+function on_tick(c) pcall(maybe_tick) end
+
 function on_load(c)
   local ok, e = pcall(load_cfg)
   if not ok then ERR = tostring(e) end
+  pcall(function() ctx:set_tick(60000) end)
   if cfg.lat then refresh_forecast() else check_update() end
 end
 
