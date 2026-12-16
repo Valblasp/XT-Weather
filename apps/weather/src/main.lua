@@ -14,7 +14,7 @@ local UPDATE_URL = 'https://api.github.com/repos/Valblasp/XT-Weather/contents/ve
 local update_info = nil
 
 -- Default city: Barcelona, Catalunya. Used until the user saves another place.
-local cfg = { name = 'Barcelona, Catalunya', lat = 41.3874, lon = 2.1686, unit = 'C', lock = false, every = 60, recent = {} }
+local cfg = { name = 'Barcelona, Catalunya', lat = 41.3874, lon = 2.1686, unit = 'C', lock = false, every = 60, recent = {}, sim = false }
 local fc = nil                  -- parsed forecast cache (X.parse_cache)
 local screen = 'main'           -- main | places | recent | qr
 local places = {}
@@ -98,7 +98,7 @@ end
 local function save_cfg()
   kit.write('settings.txt', 'name=' .. (cfg.name or '') .. '\nlat=' .. (cfg.lat or '') .. '\nlon=' .. (cfg.lon or '') ..
     '\nunit=' .. cfg.unit .. '\nlock=' .. tostring(cfg.lock == true) .. '\nevery=' .. tostring(cfg.every or 60) ..
-    '\nrecent=' .. encode_places(cfg.recent))
+    '\nrecent=' .. encode_places(cfg.recent) .. '\nsim=' .. tostring(cfg.sim == true))
 end
 
 local function push_recent(p)
@@ -123,6 +123,7 @@ local function load_cfg()
   cfg.lock = (t.lock == 'true')
   cfg.every = tonumber(t.every) or 60
   cfg.recent = decode_places(t.recent)
+  cfg.sim = (t.sim == 'true')
   fc = X.parse_cache(kit.read('forecast.txt'))
 end
 
@@ -364,9 +365,12 @@ local function ask_place()
   end
   local opts = { title = 'Place (city or town)', text = '', max_bytes = 128 }
   local ok = false
-  -- Prefer the docked editor on API 2.x; fall back to the classic text dialog.
-  if ctx.input and ctx.input.edit then ok = pcall(function() ctx.input:edit(opts, on_input) end) end
-  if not ok then ok = pcall(function() ctx.input:text(opts, on_input) end) end
+  -- The classic text dialog is available on this firmware; use it.
+  if ctx.input and ctx.input.text then
+    ok = pcall(function() ctx.input:text(opts, on_input) end)
+  elseif ctx.input and ctx.input.edit then
+    ok = pcall(function() ctx.input:edit(opts, on_input) end)
+  end
   if not ok then status = 'Could not open keyboard' end
 end
 
@@ -432,6 +436,7 @@ local function lock_menu()
     { { 'Every 6 hours', function() kit.close(); cfg.every = 360; set_lock_enabled(true); status = 'Lock refresh: 6 hours' end, true },
       { 'Never (manual)', function() kit.close(); cfg.every = 0; set_lock_enabled(true); status = 'Lock refresh: never' end, true } }
   }
+  rows[#rows + 1] = { { 'Simplified lock display', function() kit.close(); cfg.sim = not (cfg.sim == true); save_cfg(); status = 'Lock display: ' .. (cfg.sim and 'simplified' or 'full') end, true } }
   if is_lock() then
     rows[#rows + 1] = { { 'Disable lock screen', function() kit.close(); set_lock_enabled(false) end, true } }
   end
@@ -441,6 +446,7 @@ local function lock_menu()
     lines = {
       'Show the forecast on the lock screen.',
       'Refresh interval: ' .. every_text(cfg.every),
+      'Display: ' .. (cfg.sim == true and 'Simplified (essentials only)' or 'Full'),
       'Device Off wallpaper must be Default.'
     },
     cancel = function() kit.close() end,

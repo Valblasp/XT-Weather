@@ -124,6 +124,23 @@ function on_draw(c, gg)
     local mins = age // 60
     local age_str = mins < 90 and ('updated ' .. mins .. ' min ago') or ('updated ' .. (mins // 60) .. ' h ago')
 
+    -- Simplified lock display (settings.txt: sim=true): only the essentials,
+    -- drawn large. Used when the user wants a small lock wallpaper.
+    local sim = ((read('settings.txt') or ''):match('sim=(true)')) ~= nil
+    if sim then
+      g:text(24 + ox, 18 + oy, place_str, { font = font('large') })
+      g:text(25 + ox, 18 + oy, place_str, { font = font('large') })
+      local bx = X.big_number(g, temp, 24 + ox, 58 + oy, 120)
+      g:text(bx + 4, 60 + oy, '?' .. fc.unit, { font = font('large') })
+      g:text(24 + ox, 184 + oy, text, { font = font('large') })
+      g:text(24 + ox, 230 + oy, 'Today ' .. deg(d1.lo) .. ' / ' .. deg(d1.hi), { font = font('medium') })
+      if d1.rain then g:text(24 + ox, 258 + oy, 'rain ' .. (d1.rain or 0) .. '%', { font = font('medium') }) end
+      if not is_land then
+        g:text(24 + ox, H - 30 + oy, age_str, { font = font('small') })
+      end
+      return
+    end
+
     if not is_land then
       -- Portrait: header, current, 3 days, then the full Details card.
       g:text(24 + ox, 18 + oy, place_str, { font = font('large') })
