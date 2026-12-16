@@ -64,6 +64,11 @@ def run(cmd):
     subprocess.run(cmd, check=True)
 
 
+# Guard: bundled modules are wrapped in a Lua function, so `return X` must be
+# the final statement. Code appended after it causes "end expected" on device.
+with open(os.path.join(WEATHER_DIR, 'src', 'wx.lua'), encoding='utf-8') as f:
+    assert f.read().rstrip().endswith('return X'), 'wx.lua must end with return X'
+
 # Step 1: generate index.lua + lockscreen.lua via apps/weather/bundle.py
 run([sys.executable, os.path.join(WEATHER_DIR, 'bundle.py')])
 

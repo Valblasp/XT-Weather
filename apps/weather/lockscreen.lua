@@ -220,7 +220,6 @@ function X.big_width(s, h)
   return n * (w + t * 2)
 end
 
-return X
 -- Approximate lunar phase from a YYYY-MM-DD date (Conway's method).
 -- Returns display name, short icon and fractional phase (0 = new moon).
 function X.moon_phase(date_str)
@@ -239,6 +238,8 @@ function X.moon_phase(date_str)
                   'Full moon', 'Waning gibbous', 'Last quarter', 'Waning crescent' }
   return names[idx + 1], tostring(idx + 1), phase
 end
+
+return X
 end)()
 
 -- XT Weather lock screen entry.
