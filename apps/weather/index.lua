@@ -408,9 +408,9 @@ end
 
 local X = require('wx')
 local STALE_S = 60 * 60
-local UA = 'XT Weather/1.6.1 (https://github.com/Valblasp/XT-Weather)'
+local UA = 'XT Weather/1.6.2 (https://github.com/Valblasp/XT-Weather)'
 
-local APP_VERSION = '1.6.1'
+local APP_VERSION = '1.6.2'
 local UPDATE_URL = 'https://api.github.com/repos/Valblasp/XT-Weather/contents/version.json?ref=main'
 local update_info = nil
 
@@ -706,33 +706,48 @@ download_update = function()
             end
           end) and true or false
         end
-        busy_label = nil
-        status = nil
-        update_info = nil
-        if auto_ok then
-          kit.show({
-            title = 'Update ready (v' .. new_ver .. ')',
-            lines = {
-              'Downloaded and applied to the app folder.',
-              'Close and reopen XT Weather to finish.',
-              '',
-              'If it does not change: All Files -> ' .. fname .. ' -> Install.'
-            },
-            cancel = function() kit.close() end,
-            rows = {
-              { { 'Close app now', function() kit.close(); try_quit() end, true } },
-              { { 'Later', function() kit.close() end, true } }
-            }
-          })
-        else
-          kit.show({
-            title = 'Update downloaded',
-            lines = { fname .. ' saved to App Files.', 'Open All Files -> ' .. fname .. ' -> Install.', 'Then reopen XT Weather.' },
-            cancel = function() kit.close() end,
-            rows = { { { 'OK', function() kit.close() end, true } } }
-          })
+        local function finish()
+          busy_label = nil
+          status = nil
+          update_info = nil
+          if auto_ok then
+            kit.show({
+              title = 'Update ready (v' .. new_ver .. ')',
+              lines = {
+                'Downloaded and applied to the app folder.',
+                'Close and reopen XT Weather to finish.',
+                '',
+                'If it does not change: All Files -> ' .. fname .. ' -> Install.'
+              },
+              cancel = function() kit.close() end,
+              rows = {
+                { { 'Close app now', function() kit.close(); try_quit() end, true } },
+                { { 'Later', function() kit.close() end, true } }
+              }
+            })
+          else
+            kit.show({
+              title = 'Update downloaded',
+              lines = { fname .. ' saved to App Files.', 'Open All Files -> ' .. fname .. ' -> Install.', 'Then reopen XT Weather.' },
+              cancel = function() kit.close() end,
+              rows = { { { 'OK', function() kit.close() end, true } } }
+            })
+          end
+          kit.refresh()
         end
-        kit.refresh()
+        -- Also refresh the lock screen entry so lock-screen changes apply without a manual install.
+        get('https://raw.githubusercontent.com/Valblasp/XT-Weather/main/apps/weather/lockscreen.lua', 'Applying update...', function(d3, err3, lock_body)
+          if lock_body and #lock_body > 500 then
+            pcall(function()
+              if ctx.files and ctx.files.write then
+                ctx.files:write(dir .. 'lockscreen.lua', lock_body)
+                ctx.files:write('/sdcard/XTApps/xtweather/lockscreen.lua', lock_body)
+                ctx.files:write('/sdcard/XTApps/xtweatherland/lockscreen.lua', lock_body)
+              end
+            end)
+          end
+          finish()
+        end)
       end)
     else
       status = 'Could not save file.'

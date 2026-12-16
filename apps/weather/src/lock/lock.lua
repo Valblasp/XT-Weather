@@ -6,7 +6,7 @@
 
 local W, H = 480, 800
 local DEFAULT_EVERY = 60   -- minutes; overridable from the app's settings.txt
-local UA = 'XT Weather/1.6.1 (https://github.com/Valblasp/XT-Weather)'
+local UA = 'XT Weather/1.6.2 (https://github.com/Valblasp/XT-Weather)'
 local asked_at = nil
 local net = nil
 
