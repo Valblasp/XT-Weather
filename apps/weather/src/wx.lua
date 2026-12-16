@@ -27,7 +27,7 @@ end
 function X.forecast_url(lat, lon, unit)
   local q = {
     latitude = tostring(lat), longitude = tostring(lon),
-    current = 'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,uv_index',
+    current = 'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,uv_index,pressure_msl,is_day',
     hourly = 'temperature_2m,precipitation_probability,weather_code',
     daily = 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
     forecast_days = '7', timezone = 'auto', wind_speed_unit = 'kmh'
@@ -47,7 +47,8 @@ function X.cache_text(d, place, unit, now)
     'place=' .. tostring(place), 'unit=' .. tostring(unit), 'updated=' .. tostring(now),
     'now_t=' .. (rnd(c.temperature_2m) or ''), 'now_feel=' .. (rnd(c.apparent_temperature) or ''),
     'now_code=' .. tostring(c.weather_code or 0), 'now_hum=' .. (rnd(c.relative_humidity_2m) or ''),
-    'now_wind=' .. (rnd(c.wind_speed_10m) or ''), 'now_uv=' .. (rnd(c.uv_index) or '')
+    'now_wind=' .. (rnd(c.wind_speed_10m) or ''), 'now_uv=' .. (rnd(c.uv_index) or ''),
+    'now_pressure=' .. (rnd(c.pressure_msl) or ''), 'now_is_day=' .. tostring(c.is_day or '')
   }
   local h = d.hourly or {}
   local times = h.time or {}
@@ -84,7 +85,8 @@ function X.parse_cache(text)
   local f = {
     place = t.place, unit = t.unit or 'C', updated = tonumber(t.updated),
     now_t = tonumber(t.now_t), now_feel = tonumber(t.now_feel), now_code = tonumber(t.now_code) or 0,
-    now_hum = tonumber(t.now_hum), now_wind = tonumber(t.now_wind), now_uv = tonumber(t.now_uv), hours = {}, days = {}
+    now_hum = tonumber(t.now_hum), now_wind = tonumber(t.now_wind), now_uv = tonumber(t.now_uv),
+    now_pressure = tonumber(t.now_pressure), now_is_day = tonumber(t.now_is_day), hours = {}, days = {}
   }
   for k = 0, 11 do
     local v = t['h' .. k]
@@ -217,3 +219,21 @@ function X.big_width(s, h)
 end
 
 return X
+-- Approximate lunar phase from a YYYY-MM-DD date (Conway's method).
+-- Returns display name, short icon and fractional phase (0 = new moon).
+function X.moon_phase(date_str)
+  local y, m, d = tostring(date_str or ''):match('^(%d+)-(%d+)-(%d+)')
+  y, m, d = tonumber(y), tonumber(m), tonumber(d)
+  if not y then return 'Moon', '?', 0 end
+  if m < 3 then y = y - 1; m = m + 12 end
+  local a = math.floor(y / 100)
+  local b = 2 - a + math.floor(a / 4)
+  local jd = math.floor(365.25 * (y + 4716)) + math.floor(30.6001 * (m + 1)) + d + b - 1524.5
+  local syn = 29.53058867
+  local phase = ((jd - 2451550.1) % syn) / syn
+  if phase < 0 then phase = phase + 1 end
+  local idx = math.floor(phase * 8 + 0.5) % 8
+  local names = { 'New moon', 'Waxing crescent', 'First quarter', 'Waxing gibbous',
+                  'Full moon', 'Waning gibbous', 'Last quarter', 'Waning crescent' }
+  return names[idx + 1], tostring(idx + 1), phase
+end

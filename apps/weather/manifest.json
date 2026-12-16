@@ -1,8 +1,8 @@
 {
   "app_id": "xtweather",
   "display_name": "XT Weather",
-  "version": "1.5.6.4",
-  "description": "Liquid Glass weather forecast for Xteink X4 Pro (Open-Meteo). Enhanced fork of touch-licorice-apps by Omer Faruk Inel.",
+  "version": "1.6.0",
+  "description": "Liquid Glass weather forecast for Xteink X4 Pro on XTOS Licorice API 2.x. Recent cities, QR location, live clock/battery, configurable lock refresh, real pressure/moon phase and in-app self-update. Enhanced fork of touch-licorice-apps by Omer Faruk Inel.",
   "author": "Valblasp",
   "entry": "index.lua",
   "api": "2.0",

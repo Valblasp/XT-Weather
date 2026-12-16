@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Xteink%20X4%20Pro-black?style=flat-square)](https://xteink.com)
 [![Firmware](https://img.shields.io/badge/OS-XTOS%20Licorice-orange?style=flat-square)](https://github.com/Valblasp/XT-Weather)
 [![Screen](https://img.shields.io/badge/Display-4.3%22%20E--Ink%20(480x800)-lightgrey?style=flat-square)](https://github.com/Valblasp/XT-Weather)
-[![Version](https://img.shields.io/badge/Version-v1.5.5-green?style=flat-square)](https://github.com/Valblasp/XT-Weather/releases)
+[![Version](https://img.shields.io/badge/Version-v1.6.0-green?style=flat-square)](https://github.com/Valblasp/XT-Weather/releases)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
 A clean, native weather forecast application for the **Xteink X4 Pro** e-reader running the official **XTOS Licorice** firmware.
@@ -11,6 +11,31 @@ A clean, native weather forecast application for the **Xteink X4 Pro** e-reader 
 > **Note on Origins & Fork:** XT Weather originated as an enhanced fork of the open-source Weather mini-app from [touch-licorice-apps](https://github.com/omer-faruq-xteink/touch-licorice-apps) by **Omer Faruk Inel**. XT Weather extends the original with a complete **Liquid Glass** visual redesign, expanded 5-day / 12-hour forecasts, inline header layouts, an interactive options menu, and in-app OTA download updates.
 
 Redesigned in **v1.4.1+** around the **Liquid Glass** design: frosted glass surfaces, large rounded numerals, refined typography scale, an opaque modal sheet and a floating glass toolbar.
+
+---
+
+## 🌈 What's New in v1.6.0
+
+### ✨ XTOS Licorice SDK 2.x features
+- **Recent cities** - your last searched places are saved and reopen with one tap (`ctx.storage` / `ctx.files`).
+- **QR location** - generate a scannable QR of the current city's Open-Meteo coordinates (`ctx.qr:encode`).
+- **Live clock + battery in the header** - device time and battery percentage stay visible on the weather screen (`ctx.clock:now`, `ctx.device:battery`).
+- **Configurable lock-screen refresh** - 15 min, 30 min, 1 h, 3 h, 6 h or manual; the lock screen honours the setting.
+- **Real pressure + moon phase** - pressure now comes from Open-Meteo `pressure_msl` and the moon phase is calculated from the date; no more fixed `1013 hPa` / "New Moon" placeholders.
+- **Toast feedback** - actions confirm on screen through `ctx.dialog:toast` when the firmware supports it.
+- **Clearer network errors** - friendly Wi-Fi / timeout / DNS messages instead of raw error strings.
+
+### 🔄 In-app self-update (no manual process)
+- Checks GitHub automatically after each forecast refresh and from **Menu > Check updates**.
+- Downloads the new package **and** writes the new `index.lua` into both app folders - no PC or USB needed.
+- Confirm with **Close app now** and reopen XT Weather to finish. A manual `All Files -> .xtapp -> Install` fallback remains.
+
+### 💧 Layout refinements carried in from v1.5.6.x
+- Compact, single centered **Menu** button; the full-width glass bar is gone.
+- Tighter weather rows, roomier Details columns beside the centered button and a centered status line.
+- Details strip on the landscape view and a full Details card on the lock screen.
+- Barcelona, Catalunya is the default city until you save another one.
+- The lock screen shows how old the cached forecast is ("updated N min / N h ago").
 
 ---
 
@@ -112,6 +137,7 @@ Redesigned in **v1.4.1+** around the **Liquid Glass** design: frosted glass surf
 
 | Version | Highlights |
 |---|---|
+| **v1.6.0** | SDK 2.x features (recent cities, QR location, clock/battery, configurable lock refresh, real pressure/moon phase, toasts), clearer network errors, one-tap self-update, compact centered-menu layout |
 | **v1.5.5** | iPhone-style e-ink design: details card with moon in center, compacted hourly/10-day |
 | **v1.5.4** | Robust update check via GitHub API; redirect-following download; auto-apply |
 | **v1.5.3** | Auto-apply update: writes new code to app folder; restart to apply |

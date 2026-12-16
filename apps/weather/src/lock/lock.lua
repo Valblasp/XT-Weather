@@ -5,9 +5,17 @@
 -- Based on the lockscreen architecture from touch-licorice-apps by Omer Faruk Inel.
 
 local W, H = 480, 800
-local STALE_S = 60 * 60   -- 1 hour: refresh threshold
-local UA = 'XT Weather/1.5.6.4 (https://github.com/Valblasp/XT-Weather)'
+local DEFAULT_EVERY = 60   -- minutes; overridable from the app's settings.txt
+local UA = 'XT Weather/1.6.0 (https://github.com/Valblasp/XT-Weather)'
 local asked_at = nil
+local net = nil
+
+local function ensure_net()
+  if net then return net end
+  if ctx and ctx.net then net = ctx.net
+  elseif rawget(_G, 'net') then net = rawget(_G, 'net') end
+  return net
+end
 
 -- Storage helpers (ctx.storage, no kit available here)
 local function read(name)
@@ -46,12 +54,16 @@ local function try_refresh(fc)
   local t = {}
   for k, v in (read('settings.txt') or ''):gmatch('([%w_]+)=([^\n]*)') do t[k] = v end
   local lat, lon = tonumber(t.lat), tonumber(t.lon)
-  if not lat then return end
-  -- Rate-limit: don't ask again within 15 minutes
-  if asked_at and now_sec() - asked_at < 15 * 60 then return end
+  local every = tonumber(t.every) or DEFAULT_EVERY
+  if not lat or every <= 0 then return end
+  -- Rate-limit: don't ask again within 10 minutes
+  if asked_at and now_sec() - asked_at < 10 * 60 then return end
+  local n = ensure_net()
+  if not n or not n.request then return end
   asked_at = now_sec()
   pcall(function()
-    ctx.net:request({
+    pcall(function() n:keep_wifi(2 * 60 * 1000) end)
+    n:request({
       url = X.forecast_url(lat, lon, t.unit == 'F' and 'F' or 'C'),
       method = 'GET',
       headers = { ['User-Agent'] = UA },
@@ -63,10 +75,9 @@ local function try_refresh(fc)
         if type(d) ~= 'table' then return end
         ctx.storage:write('forecast.txt',
           X.cache_text(d, t.name or (fc and fc.place or ''), t.unit == 'F' and 'F' or 'C', now_sec()))
-        pcall(function()
-          if ctx.invalidate then ctx:invalidate() end
-        end)
+        pcall(function() if ctx.invalidate then ctx:invalidate() end end)
       end)
+      pcall(function() n:keep_wifi(1) end)
     end)
   end)
 end
@@ -91,9 +102,11 @@ function on_draw(c, gg)
       return
     end
 
-    -- Refresh if stale (> 1 hour)
+    -- Refresh when older than the interval configured in the app (default 1 hour).
     local age = now_sec() - (fc.updated or 0)
-    if age > STALE_S then try_refresh(fc) end
+    local settings = read('settings.txt') or ''
+    local every = tonumber(settings:match('every=([^\n]*)')) or DEFAULT_EVERY
+    if every > 0 and age > every * 60 then try_refresh(fc) end
 
     local is_land = W > H
     local place_str = tostring(fc.place)
@@ -103,6 +116,8 @@ function on_draw(c, gg)
     local uv = fc.now_uv
     local sr = (d1.sunrise or ''):match('T(%d%d:%d%d)') or (d1.sunrise or '')
     local ss = (d1.sunset or ''):match('T(%d%d:%d%d)') or (d1.sunset or '')
+    local pressure = fc.now_pressure and (tostring(fc.now_pressure) .. ' hPa') or 'n/a'
+    local moon_name = X.moon_phase(d1.date or '')
     local metrics = 'Feels ' .. deg(fc.now_feel) ..
                     '   Hum ' .. (fc.now_hum or '-') .. '%' ..
                     '   Wind ' .. (fc.now_wind or '-') .. ' km/h'
@@ -146,11 +161,11 @@ function on_draw(c, gg)
       g:text(rx, ly, 'Wind', { font = font('small') })
       g:text(rx, ly + 22, (fc.now_wind or '-') .. ' km/h', { font = font('medium') })
       g:text(rx, ly + 50, 'Pressure', { font = font('small') })
-      g:text(rx, ly + 72, '1013 hPa', { font = font('medium') })
+      g:text(rx, ly + 72, pressure, { font = font('medium') })
       g:text(rx, ly + 100, 'Sunset', { font = font('small') })
       g:text(rx, ly + 122, ss ~= '' and ss or '-', { font = font('medium') })
       X.moon(g, W - 70 + ox, ly + 52, 26)
-      g:text(W - 130 + ox, ly + 100, 'New Moon', { font = font('small') })
+      g:text(W - 130 + ox, ly + 100, moon_name, { font = font('small') })
       g:text(24 + ox, H - 30 + oy, age_str, { font = font('small') })
     else
       -- Landscape: current at top-left, 4-day rows, compact Details strip.
@@ -181,11 +196,12 @@ function on_draw(c, gg)
                     '     Humidity ' .. (fc.now_hum or '-') .. '%' ..
                     '     Sunrise ' .. (sr ~= '' and sr or '-')
       local line2 = 'Wind ' .. (fc.now_wind or '-') .. ' km/h' ..
-                    '     Pressure 1013 hPa' ..
+                         '     Pressure ' .. pressure ..
                     '     Sunset ' .. (ss ~= '' and ss or '-')
       g:text(24 + ox, dy + 26, line1, { font = font('small') })
       g:text(24 + ox, dy + 54, line2, { font = font('small') })
       X.moon(g, W - 50 + ox, dy + 40, 14)
+      g:text(24 + ox, dy + 78, 'Moon: ' .. moon_name, { font = font('small') })
       g:text(24 + ox, H - 22 + oy, age_str, { font = font('small') })
     end
   end)
