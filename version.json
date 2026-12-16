@@ -1,6 +1,6 @@
 {
   "version": "1.6.0",
-  "notes": "SDK 2.x features: recent cities, QR location, live clock/battery header, configurable lock-screen refresh, real pressure and moon phase, clearer network errors, and one-tap self-update apply. Built on the compact centered-menu layout.",
+  "notes": "SDK 2.x features: recent cities, QR location, live clock/battery header, configurable lock-screen refresh with a simplified lock display, real pressure and moon phase, clearer network errors, and one-tap self-update apply. Fixed the city search dialog.",
   "download_url": "https://raw.githubusercontent.com/Valblasp/XT-Weather/main/xtweather.xtapp",
   "filename": "xtweather.xtapp",
   "download_url_land": "https://raw.githubusercontent.com/Valblasp/XT-Weather/main/xtweatherland.xtapp",

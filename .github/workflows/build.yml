@@ -33,22 +33,25 @@ jobs:
       run: |
         python build_both.py
 
-    - name: Read version
+    - name: Read version and release notes
       id: ver
       run: |
-        VERSION=$(python -c "import json; print(json.load(open('version.json'))['version'])")
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
+        python - <<'EOF'
+        import json, os
+        d = json.load(open('version.json', encoding='utf-8'))
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+            f.write("version=%s\n" % d['version'])
+            f.write("notes<<RELEASE_NOTES_EOF\n")
+            f.write((d.get('notes') or 'XT Weather build').strip() + "\n")
+            f.write("RELEASE_NOTES_EOF\n")
+        EOF
 
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
       with:
         tag_name: "v${{ steps.ver.outputs.version }}"
         name: "XT Weather v${{ steps.ver.outputs.version }}"
-        body: |
-          Automatic build of XT Weather v${{ steps.ver.outputs.version }}!
-          - Auto-update support
-          - Launch auto-refresh
-          - Home button exit
+        body: ${{ steps.ver.outputs.notes }}
         files: |
           xtweather.xtapp
           xtweatherland.xtapp
