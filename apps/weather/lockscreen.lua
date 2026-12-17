@@ -250,7 +250,7 @@ end)()
 
 local W, H = 480, 800
 local DEFAULT_EVERY = 60   -- minutes; overridable from the app's settings.txt
-local UA = 'XT Weather/1.6.2 (https://github.com/Valblasp/XT-Weather)'
+local UA = 'XT Weather/1.6.3 (https://github.com/Valblasp/XT-Weather)'
 local asked_at = nil
 local net = nil
 
@@ -326,6 +326,26 @@ local function try_refresh(fc)
   end)
 end
 
+
+-- Layout helpers for the simplified view: measure through the font handle when
+-- it supports it, then center or trim so nothing overlaps or leaves the screen.
+local function text_w(f, str)
+  if not f then return 0 end
+  local ok, w = pcall(function() return f:measure(str) end)
+  return (ok and tonumber(w)) or 0
+end
+
+local function fit(str, n)
+  str = tostring(str or '')
+  if #str <= n then return str end
+  return str:sub(1, math.max(1, n - 3)) .. '...'
+end
+
+local function center(g, y, str, fname)
+  local f = font(fname)
+  g:text(math.floor((W - text_w(f, str)) / 2), y, str, { font = f })
+end
+
 function on_draw(c, gg)
   local g = gg or c
   if not g then return end
@@ -368,19 +388,31 @@ function on_draw(c, gg)
     local mins = age // 60
     local age_str = mins < 90 and ('updated ' .. mins .. ' min ago') or ('updated ' .. (mins // 60) .. ' h ago')
 
-    -- Simplified lock display (settings.txt: sim=true): only the essentials,
-    -- drawn large. Used when the user wants a small lock wallpaper.
+    -- Simplified lock display (settings.txt: sim=true): the essentials only,
+    -- large and consistently centered (landscape: two columns, icon on the right).
     local sim = ((read('settings.txt') or ''):match('sim=(true)')) ~= nil
     if sim then
-      g:text(24 + ox, 18 + oy, place_str, { font = font('large') })
-      g:text(25 + ox, 18 + oy, place_str, { font = font('large') })
-      local bx = X.big_number(g, temp, 24 + ox, 58 + oy, 120)
-      g:text(bx + 4, 60 + oy, '?' .. fc.unit, { font = font('large') })
-      g:text(24 + ox, 184 + oy, text, { font = font('large') })
-      g:text(24 + ox, 230 + oy, 'Today ' .. deg(d1.lo) .. ' / ' .. deg(d1.hi), { font = font('medium') })
-      if d1.rain then g:text(24 + ox, 258 + oy, 'rain ' .. (d1.rain or 0) .. '%', { font = font('medium') }) end
+      local rain_str = 'rain ' .. (d1.rain or 0) .. '%'
       if not is_land then
-        g:text(24 + ox, H - 30 + oy, age_str, { font = font('small') })
+        center(g, 56 + oy, fit(place_str, 24), 'large')
+        X.icon(g, kind, math.floor((W - 150) / 2) + ox, 120 + oy, 150)
+        local th = 120
+        local tw = X.big_width(temp, th)
+        local bx = X.big_number(g, temp, math.floor((W - tw) / 2) + ox, 320 + oy, th)
+        g:text(bx + 6, 322 + oy, '°' .. fc.unit, { font = font('large') })
+        center(g, 462 + oy, fit(text, 24), 'large')
+        center(g, 508 + oy, 'Today ' .. deg(d1.lo) .. ' / ' .. deg(d1.hi), 'medium')
+        center(g, 540 + oy, rain_str, 'medium')
+        center(g, H - 44 + oy, age_str, 'small')
+      else
+        g:text(24 + ox, 20 + oy, fit(place_str, 34), { font = font('large') })
+        X.icon(g, kind, W - 190 + ox, 24 + oy, 150)
+        local th = 110
+        local bx = X.big_number(g, temp, 24 + ox, 90 + oy, th)
+        g:text(bx + 6, 92 + oy, '°' .. fc.unit, { font = font('large') })
+        g:text(24 + ox, 232 + oy, fit(text, 30), { font = font('large') })
+        g:text(24 + ox, 280 + oy, 'Today ' .. deg(d1.lo) .. ' / ' .. deg(d1.hi) .. '   ' .. rain_str, { font = font('medium') })
+        g:text(24 + ox, H - 40 + oy, age_str, { font = font('small') })
       end
       return
     end

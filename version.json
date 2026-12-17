@@ -1,6 +1,6 @@
 {
-  "version": "1.6.2",
-  "notes": "v1.6.2: the in-app self-update now also refreshes lockscreen.lua, so lock-screen changes (like the Simplified lock display) apply without a manual reinstall. Includes v1.6.1: fixed city search dialog and Simplified lock display option.",
+  "version": "1.6.3",
+  "notes": "v1.6.3: redesigned Simplified lock screen (centered, icon, big temperature, condition, today hi/lo, rain probability, data age; landscape adapted), restored degree signs, and a corrected update flow: one tap downloads the package to App Files and guides the install from All Files (the firmware sandbox does not let an app replace its own code).",
   "download_url": "https://raw.githubusercontent.com/Valblasp/XT-Weather/main/xtweather.xtapp",
   "filename": "xtweather.xtapp",
   "download_url_land": "https://raw.githubusercontent.com/Valblasp/XT-Weather/main/xtweatherland.xtapp",

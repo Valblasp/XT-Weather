@@ -7,9 +7,9 @@
 
 local X = require('wx')
 local STALE_S = 60 * 60
-local UA = 'XT Weather/1.6.2 (https://github.com/Valblasp/XT-Weather)'
+local UA = 'XT Weather/1.6.3 (https://github.com/Valblasp/XT-Weather)'
 
-local APP_VERSION = '1.6.2'
+local APP_VERSION = '1.6.3'
 local UPDATE_URL = 'https://api.github.com/repos/Valblasp/XT-Weather/contents/version.json?ref=main'
 local update_info = nil
 
@@ -21,7 +21,6 @@ local places = {}
 local status, busy_label, ERR = nil, nil, nil
 local qr_img, qr_label = nil, nil
 local last_header, tick_acc = '', 0
-local try_quit   -- forward-declared; used by the update dialog
 
 local function layout(gg)
   local w, h = kit.W or 480, kit.H or 800
@@ -222,7 +221,7 @@ local function check_update(announce)
       if not known then
         kit.show({
           title = 'Update v' .. remote_ver .. ' available',
-          lines = { 'Download and apply v' .. remote_ver .. ' automatically?', 'Reopen XT Weather when it finishes.' },
+          lines = { 'Download v' .. remote_ver .. ' to App Files?', 'Then install it from All Files.' },
           cancel = function() kit.close() end,
           rows = {
             { { 'Download', function() kit.close(); download_update() end, true } },
@@ -262,95 +261,62 @@ end
 download_update = function()
   if not update_info or not update_info.url then return end
   local target_url = update_info.url
-  local fname = update_info.filename
-  local new_ver = update_info.version
+  local fname = update_info.filename or 'xtweather.xtapp'
+  local new_ver = update_info.version or '?'
   busy_label = 'Downloading update...'
   status = 'Downloading v' .. new_ver .. '...'
   kit.refresh()
 
   get(target_url, 'Downloading update...', function(d, err, raw_body)
+    busy_label = nil
     if not raw_body or #raw_body < 1000 then
       status = 'Download failed: ' .. friendly_net_error(err or 'empty')
+      kit.refresh()
       return
     end
-    local okw = pcall(function()
-      if ctx.files and ctx.files.write then
-        ctx.files:write(fname, raw_body)
-      else
-        kit.write(fname, raw_body)
+    -- The firmware sandbox (ctx.files -> /AppFiles/<app_id>) does not let an app
+    -- replace its own code, so the package is saved where the user can install it.
+    local saved, save_err, where = false, nil, 'App Files'
+    if ctx.files and ctx.files.write then
+      local okw, e = pcall(function() ctx.files:write(fname, raw_body) end)
+      saved = okw
+      if not okw then save_err = tostring(e) end
+      if saved then
+        -- Verify what landed on the card: a silent write failure must not look like success.
+        local okr, back = pcall(function() return ctx.files:read(fname) end)
+        if not okr or type(back) ~= 'string' then
+          saved, save_err = false, 'could not verify the saved file'
+        elseif #back ~= #raw_body then
+          saved, save_err = false, 'saved ' .. #back .. ' of ' .. #raw_body .. ' bytes'
+        end
       end
-    end)
-    if okw then
-      busy_label = nil
-      status = nil
-      -- Best-effort self-apply: place the package and code in both app folders.
-      local dir = ((L and L.is_land) and '/sdcard/XTApps/xtweatherland/' or '/sdcard/XTApps/xtweather/')
-      pcall(function()
-        if ctx.files and ctx.files.write then
-          ctx.files:write(dir .. 'app.xtapp', raw_body)
-          ctx.files:write('/sdcard/XTApps/xtweather/app.xtapp', raw_body)
-          ctx.files:write('/sdcard/XTApps/xtweatherland/app.xtapp', raw_body)
-        end
-      end)
-      status = 'Applying update...'
-      kit.refresh()
-      get('https://raw.githubusercontent.com/Valblasp/XT-Weather/main/apps/weather/index.lua', 'Applying update...', function(d2, err2, idx_body)
-        local auto_ok = false
-        if idx_body and #idx_body > 1000 then
-          auto_ok = pcall(function()
-            if ctx.files and ctx.files.write then
-              ctx.files:write(dir .. 'index.lua', idx_body)
-              ctx.files:write('/sdcard/XTApps/xtweather/index.lua', idx_body)
-              ctx.files:write('/sdcard/XTApps/xtweatherland/index.lua', idx_body)
-            end
-          end) and true or false
-        end
-        local function finish()
-          busy_label = nil
-          status = nil
-          update_info = nil
-          if auto_ok then
-            kit.show({
-              title = 'Update ready (v' .. new_ver .. ')',
-              lines = {
-                'Downloaded and applied to the app folder.',
-                'Close and reopen XT Weather to finish.',
-                '',
-                'If it does not change: All Files -> ' .. fname .. ' -> Install.'
-              },
-              cancel = function() kit.close() end,
-              rows = {
-                { { 'Close app now', function() kit.close(); try_quit() end, true } },
-                { { 'Later', function() kit.close() end, true } }
-              }
-            })
-          else
-            kit.show({
-              title = 'Update downloaded',
-              lines = { fname .. ' saved to App Files.', 'Open All Files -> ' .. fname .. ' -> Install.', 'Then reopen XT Weather.' },
-              cancel = function() kit.close() end,
-              rows = { { { 'OK', function() kit.close() end, true } } }
-            })
-          end
-          kit.refresh()
-        end
-        -- Also refresh the lock screen entry so lock-screen changes apply without a manual install.
-        get('https://raw.githubusercontent.com/Valblasp/XT-Weather/main/apps/weather/lockscreen.lua', 'Applying update...', function(d3, err3, lock_body)
-          if lock_body and #lock_body > 500 then
-            pcall(function()
-              if ctx.files and ctx.files.write then
-                ctx.files:write(dir .. 'lockscreen.lua', lock_body)
-                ctx.files:write('/sdcard/XTApps/xtweather/lockscreen.lua', lock_body)
-                ctx.files:write('/sdcard/XTApps/xtweatherland/lockscreen.lua', lock_body)
-              end
-            end)
-          end
-          finish()
-        end)
-      end)
     else
-      status = 'Could not save file.'
+      local okw, e = pcall(function() kit.write(fname, raw_body) end)
+      saved, where = okw, 'app storage'
+      if not okw then save_err = tostring(e) end
     end
+    status = nil
+    update_info = nil
+    if saved then
+      kit.show({
+        title = 'Update v' .. new_ver .. ' downloaded',
+        lines = {
+          fname .. ' saved to ' .. where .. '.',
+          '',
+          'To install:',
+          '1. Open All Files',
+          '2. Tap ' .. fname .. ' -> Install',
+          '3. Reopen XT Weather',
+          '',
+          'The firmware does not let an app replace itself.'
+        },
+        cancel = function() kit.close() end,
+        rows = { { { 'OK', function() kit.close() end, true } } }
+      })
+    else
+      status = 'Could not save update: ' .. kit.short(save_err or 'unknown', 32)
+    end
+    kit.refresh()
   end)
 end
 
@@ -485,7 +451,7 @@ local function show_qr()
 end
 
 local function open_menu()
-  local unit_label = cfg.unit == 'C' and 'Switch to ?F' or 'Switch to ?C'
+  local unit_label = cfg.unit == 'C' and 'Switch to °F' or 'Switch to °C'
   local lock_on = is_lock()
   local lock_label = lock_on and ('Lock: ON (' .. every_text(cfg.every) .. ')') or 'Set as Lock Screen'
   local rows = {
@@ -902,7 +868,7 @@ local function tap(x, y)
   end
 end
 
-try_quit = function()
+local function try_quit()
   pcall(function()
     if ctx.quit then ctx:quit()
     elseif ctx.system and ctx.system.quit then ctx.system:quit()
